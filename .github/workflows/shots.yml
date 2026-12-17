@@ -49,13 +49,20 @@ jobs:
             xcrun simctl boot "$DEV" || true; xcrun simctl bootstatus "$DEV" -b
             xcrun simctl status_bar "$DEV" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
             xcrun simctl install "$DEV" "$APPB"
-            for mode in light dark; do
-              xcrun simctl ui "$DEV" appearance $mode
-              run() { xcrun simctl terminate "$DEV" in.wonderbazar.chatflow 2>/dev/null || true; env SIMCTL_CHILD_CHATFLOW_DEMO_STILL=1 "$@" xcrun simctl launch "$DEV" in.wonderbazar.chatflow >/dev/null; sleep 14; }
-              run SIMCTL_CHILD_X=1;                                   xcrun simctl io "$DEV" screenshot "shots/$P-1-inbox-$mode.png"
-              for c in demo_1 demo_2 demo_3 demo_4; do run SIMCTL_CHILD_CHATFLOW_DEMO_OPEN=$c; xcrun simctl io "$DEV" screenshot "shots/$P-2-chat-$c-$mode.png"; done
-              for l in /app/products /app/me /app/contacts /app/sales /app/settings; do n=$(echo $l | tr / -); run SIMCTL_CHILD_CHATFLOW_DEMO_LINK=$l; xcrun simctl io "$DEV" screenshot "shots/$P-3$n-$mode.png"; done
-            done
+            xcrun simctl ui "$DEV" appearance light
+            snap() { # name env...
+              n=$1; shift
+              perl -e 'alarm 30; exec @ARGV' xcrun simctl terminate "$DEV" in.wonderbazar.chatflow 2>/dev/null || true
+              perl -e 'alarm 60; exec @ARGV' env SIMCTL_CHILD_CHATFLOW_DEMO_STILL=1 "$@" xcrun simctl launch "$DEV" in.wonderbazar.chatflow >/dev/null || echo "launch failed: $n"
+              sleep 14
+              perl -e 'alarm 60; exec @ARGV' xcrun simctl io "$DEV" screenshot "shots/$P-$n.png" || echo "shot failed: $n"
+            }
+            snap 1-inbox SIMCTL_CHILD_X=1
+            snap 2-chat-demo_1 SIMCTL_CHILD_CHATFLOW_DEMO_OPEN=demo_1
+            snap 3-chat-demo_3 SIMCTL_CHILD_CHATFLOW_DEMO_OPEN=demo_3
+            snap 4-me SIMCTL_CHILD_CHATFLOW_DEMO_LINK=/app/me
+            snap 5-contacts SIMCTL_CHILD_CHATFLOW_DEMO_LINK=/app/contacts
+            snap 6-settings SIMCTL_CHILD_CHATFLOW_DEMO_LINK=/app/settings
             xcrun simctl shutdown "$DEV" || true
           }
           shoot "$(pick 'iPhone 1[6-9] Pro Max')" iphone69
