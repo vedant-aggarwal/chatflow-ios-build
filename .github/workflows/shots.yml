@@ -51,7 +51,7 @@ jobs:
             xcrun simctl install "$DEV" "$APPB"
             for mode in light dark; do
               xcrun simctl ui "$DEV" appearance $mode
-              run() { xcrun simctl terminate "$DEV" in.wonderbazar.chatflow 2>/dev/null || true; env "$@" xcrun simctl launch "$DEV" in.wonderbazar.chatflow >/dev/null; sleep 14; }
+              run() { xcrun simctl terminate "$DEV" in.wonderbazar.chatflow 2>/dev/null || true; env SIMCTL_CHILD_CHATFLOW_DEMO_STILL=1 "$@" xcrun simctl launch "$DEV" in.wonderbazar.chatflow >/dev/null; sleep 14; }
               run SIMCTL_CHILD_X=1;                                   xcrun simctl io "$DEV" screenshot "shots/$P-1-inbox-$mode.png"
               for c in demo_1 demo_2 demo_3 demo_4; do run SIMCTL_CHILD_CHATFLOW_DEMO_OPEN=$c; xcrun simctl io "$DEV" screenshot "shots/$P-2-chat-$c-$mode.png"; done
               for l in /app/products /app/me /app/contacts /app/sales /app/settings; do n=$(echo $l | tr / -); run SIMCTL_CHILD_CHATFLOW_DEMO_LINK=$l; xcrun simctl io "$DEV" screenshot "shots/$P-3$n-$mode.png"; done
