@@ -1,0 +1,66 @@
+# Store screenshots: the demo build (fictional shop, no network) in the iPhone and iPad simulators.
+name: Store screenshots
+on: workflow_dispatch
+jobs:
+  shots:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        env:
+          SRC_KEY: ${{ secrets.SRC_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/app"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in src.bin | tar -xzf - -C "$RUNNER_TEMP/app"
+          echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV
+          cat build.txt
+      - name: Xcode 26 or newer
+        run: |
+          major() { xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1; }
+          if [ "$(major)" -lt 26 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"; fi
+      - run: rustup toolchain install stable --profile minimal >/dev/null && rustup target add aarch64-apple-ios-sim >/dev/null
+      - name: Build the demo app for the simulator
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.5"
+        run: |
+          cd "$APP"
+          cargo build --release --lib --target aarch64-apple-ios-sim --features "mobile demo" > "$RUNNER_TEMP/cargo.log" 2>&1 || { grep -E '^error' "$RUNNER_TEMP/cargo.log" | head; exit 1; }
+          mkdir -p target/aarch64-apple-ios/release
+          cp target/aarch64-apple-ios-sim/release/libchatflow.a target/aarch64-apple-ios/release/libchatflow.a
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen >/dev/null
+          cd ios && xcodegen generate >/dev/null && cd ..
+          xcodebuild -project ios/Chatflow.xcodeproj -scheme Chatflow -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath $RUNNER_TEMP/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcode.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/xcode.log" | head; exit 1; }
+      - name: Screenshots
+        run: |
+          mkdir -p shots
+          xcrun simctl list devices available | grep -E 'iPhone|iPad' | head -40
+          APPB=$(find $RUNNER_TEMP/dd -name Chatflow.app -path "*iphonesimulator*" | head -1)
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re
+          d=json.load(sys.stdin)['devices']; pat=re.compile(sys.argv[1])
+          c=[x for k,v in d.items() if 'iOS' in k for x in v if pat.search(x['name'])]
+          print(c[-1]['udid'] if c else '')" "$1"; }
+          shoot() { # device-udid prefix
+            DEV=$1; P=$2
+            [ -n "$DEV" ] || { echo "no device for $P"; return; }
+            xcrun simctl boot "$DEV" || true; xcrun simctl bootstatus "$DEV" -b
+            xcrun simctl status_bar "$DEV" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$DEV" "$APPB"
+            for mode in light dark; do
+              xcrun simctl ui "$DEV" appearance $mode
+              run() { xcrun simctl terminate "$DEV" in.wonderbazar.chatflow 2>/dev/null || true; env "$@" xcrun simctl launch "$DEV" in.wonderbazar.chatflow >/dev/null; sleep 14; }
+              run SIMCTL_CHILD_X=1;                                   xcrun simctl io "$DEV" screenshot "shots/$P-1-inbox-$mode.png"
+              for c in demo_1 demo_2 demo_3 demo_4; do run SIMCTL_CHILD_CHATFLOW_DEMO_OPEN=$c; xcrun simctl io "$DEV" screenshot "shots/$P-2-chat-$c-$mode.png"; done
+              for l in /app/products /app/me /app/contacts /app/sales /app/settings; do n=$(echo $l | tr / -); run SIMCTL_CHILD_CHATFLOW_DEMO_LINK=$l; xcrun simctl io "$DEV" screenshot "shots/$P-3$n-$mode.png"; done
+            done
+            xcrun simctl shutdown "$DEV" || true
+          }
+          shoot "$(pick 'iPhone 1[6-9] Pro Max')" iphone69
+          shoot "$(pick 'iPad Pro 13')" ipad13
+          for f in shots/*.png; do echo "$f $(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/{printf $2" "}')"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: store-shots, path: shots}
