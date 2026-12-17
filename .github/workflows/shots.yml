@@ -3,7 +3,7 @@ name: Store screenshots
 on: workflow_dispatch
 jobs:
   shots:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - name: Xcode 26 or newer
         run: |
           major() { xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1; }
-          if [ "$(major)" -lt 26 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"; fi
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -n "$x" ] && sudo xcode-select -s "$x/Contents/Developer"; xcodebuild -version
       - run: rustup toolchain install stable --profile minimal >/dev/null && rustup target add aarch64-apple-ios-sim >/dev/null
       - name: Build the demo app for the simulator
         env:
