@@ -233,6 +233,23 @@ final class Smoke: XCTestCase {
         XCTAssertFalse(named("could not be read").exists, "the photo could not be read")
         print("SMOKE pictures in the chat: \(before) before, \(web.images.count) after")
         XCTAssertGreaterThan(web.images.count, before, "the photo is not in the chat")
+        // The same from the shop's side: through the attach menu, the tray and the send queue.
+        press(named("Reply as the shop"), "reply as the shop", wait: 6)
+        sleep(1)
+        if press(button("Attach"), "Attach", wait: 6), press(button("Gallery"), "Gallery", wait: 6) {
+            sleep(2)
+            if library.waitForExistence(timeout: 8) { library.tap() }
+            sleep(4)
+            if photo.waitForExistence(timeout: 12) { photo.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.45)).tap() }
+            sleep(2)
+            for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
+            sleep(4)
+            shot("c3-tray")
+            press(web.buttons.matching(NSPredicate(format: "label == 'Send' OR label BEGINSWITH 'Send '")).firstMatch, "send the photo", wait: 8)
+            sleep(10)
+            shot("c4-sent-by-the-shop")
+            for bad in ["be read from the phone", "Check delivery", "Not sent"] where named(bad).exists { XCTFail("the shop's photo: \(bad)") }
+        }
         XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
     }
 }
