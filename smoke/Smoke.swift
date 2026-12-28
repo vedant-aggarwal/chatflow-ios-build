@@ -31,8 +31,12 @@ final class Smoke: XCTestCase {
 
     /// A place in the bar (its label may carry a count: "Inbox 2").
     func tab(_ words: String) -> XCUIElement {
-        let plain = web.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
-        return plain.exists ? plain : web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
+        let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@ OR label BEGINSWITH %@", words, " " + words, words + " ")
+        for kind in [XCUIElement.ElementType.button, .link, .tab, .any] {
+            let one = web.descendants(matching: kind).matching(named).firstMatch
+            if one.exists { return one }
+        }
+        return web.descendants(matching: .any).matching(named).firstMatch
     }
 
     @discardableResult
@@ -187,7 +191,8 @@ final class Smoke: XCTestCase {
         if press(tab("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
         if press(tab("Settings"), "Settings") {
             sleep(3)
-            let account = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Account'")).firstMatch
+            web.swipeUp(); sleep(1)
+            let account = web.buttons.matching(NSPredicate(format: "label CONTAINS 'appreview@'")).firstMatch
             if press(account, "Account") { sleep(3); shot("b6-account"); XCTAssertTrue(named("Delete my account").waitForExistence(timeout: 8), "no way to delete the account"); shot("b6-delete") }
         }
         if app.frame.width >= 700 {
