@@ -81,6 +81,8 @@ final class Smoke: XCTestCase {
             for bad in ["Google account", "Continue with Google", "Create account", "Start free", "₹"] where words.contains(bad) {
                 XCTFail("the iPhone sign-in shows: \(bad)")
             }
+            let privacy = web.links.matching(NSPredicate(format: "label == 'Privacy'")).firstMatch
+            if privacy.exists { privacy.tap(); outside("0-privacy") } else { XCTFail("no privacy link on the sign-in page") }
             focus(login, "the email box")
             login.typeText(env["REVIEW_EMAIL"] ?? "")
             let password = web.secureTextFields.firstMatch
@@ -225,6 +227,94 @@ final class Smoke: XCTestCase {
             fine("the shop's photo")
         }
         XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
+    }
+
+    /// What the web view alone doesn't give an iPhone app: the microphone, where the phone is, Copy, keeping a photo and a
+    /// document, a page outside. (28 Dec 2026: links out of the app did nothing, and "Save" said saved and kept nothing.)
+    func testDThePhonesOwnThings() throws {
+        continueAfterFailure = true
+        signIn()
+        guard press(named("Practice customer"), "the practice chat") else { return }
+        sleep(3)
+        // Copy: a message, then paste it into the message box.
+        press(named("Reply as the shop"), "reply as the shop", wait: 6)
+        sleep(1)
+        let bubble = web.staticTexts.matching(NSPredicate(format: "label == 'What time do you close today?'")).firstMatch
+        if bubble.waitForExistence(timeout: 5) {
+            bubble.press(forDuration: 1.2)
+            sleep(1); shot("d0-message-menu")
+            if press(button("Copy"), "Copy", wait: 6) {
+                sleep(1)
+                let write = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.firstMatch
+                focus(write, "the message box"); keyboardReady()
+                write.press(forDuration: 1.2)
+                let paste = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.buttons["Paste"]
+                if paste.waitForExistence(timeout: 5) { paste.tap(); sleep(1) }
+                let got = write.value as? String ?? ""
+                print("SMOKE pasted: \(got)"); shot("d0-pasted")
+                XCTAssertTrue(got.contains("What time do you close today?"), "Copy didn't put the message on the clipboard")
+                write.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: got.count + 2))
+            }
+        } else { print("SMOKE no message to copy") }
+        if press(button("Record a voice note"), "the microphone", wait: 6) {
+            sleep(1); shot("d1-microphone"); allow(); sleep(4)
+            let send = button("Send voice note")
+            if send.exists { send.tap(); sleep(8); shot("d1-voice-note") } else { shot("d1-voice-note"); XCTFail("no voice note was recorded") }
+            XCTAssertFalse(named("too short").exists, "nine seconds were too short")
+            print("SMOKE voice note: \(named("No sound came").exists ? "no sound in this simulator" : "sent")")
+        }
+        if press(button("Attach"), "Attach", wait: 6), press(button("Location"), "Location", wait: 6) {
+            sleep(1)
+            if press(button("current location"), "my current location", wait: 6) {
+                let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                for word in ["Allow While Using App", "Allow Once"] where board.buttons[word].waitForExistence(timeout: 4) { shot("d2-location-asked"); board.buttons[word].tap(); break }
+                let send = button("Send location")
+                if !send.waitForExistence(timeout: 20) { XCTFail("the phone's place wasn't found") }
+                for asker in [app, board] where asker.staticTexts.matching(NSPredicate(format: "label CONTAINS 'index.html'")).firstMatch.exists { XCTFail("the page asked for the location by itself") }
+                shot("d2-location")
+            }
+            for word in ["Close", "Back"] where button(word).exists { button(word).tap(); sleep(1) }
+        }
+        if app.frame.width < 700, button("Back to chats").exists { button("Back to chats").tap() }
+        // Keep and share a photo.
+        if press(named("Priya Sharma"), "Priya's chat") {
+            sleep(6)
+            if press(button("Open photo"), "the photo", wait: 8) {
+                sleep(3)
+                for (word, name) in [("Save photo to phone", "d3-save-photo"), ("Share photo", "d4-share-photo")] where press(button(word), word, wait: 6) { shareSheet(name) }
+                press(button("Close"), "close the photo", wait: 5)
+            }
+            sleep(1)
+        }
+        if app.frame.width < 700, button("Back to chats").exists { button("Back to chats").tap() }
+        // Help: a person on WhatsApp, outside the app.
+        if press(tab("Settings"), "Settings") {
+            sleep(2)
+            let help = button("Help")
+            for _ in 0..<4 where !(help.exists && help.isHittable) { web.swipeUp(); sleep(1) }
+            if press(help, "Help", wait: 5), press(named("Chat on WhatsApp"), "Chat on WhatsApp", wait: 6) { outside("d5-whatsapp") }
+        }
+        XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
+    }
+
+    /// The system's share sheet is up: a picture of it, then closed.
+    func shareSheet(_ name: String) {
+        let sheet = app.otherElements["ActivityListView"], save = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'Save Image', 'Save to Files', 'Copy'}")).firstMatch
+        let up = sheet.waitForExistence(timeout: 12) || save.waitForExistence(timeout: 4)
+        sleep(2); shot(name)
+        XCTAssertTrue(up, "\(name): no share sheet opened")
+        guard up else { return }
+        for close in [app.buttons["header.closeButton"], app.navigationBars.buttons["Close"], app.buttons["Close"]] where close.exists && close.isHittable { close.tap(); sleep(2); return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap(); sleep(2)
+    }
+
+    /// A page opened outside the app (Safari); back in the app afterwards.
+    func outside(_ name: String) {
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let opened = safari.wait(for: .runningForeground, timeout: 15)
+        sleep(3); shot(name)
+        XCTAssertTrue(opened, "\(name): nothing opened outside the app")
+        app.activate(); sleep(2)
     }
 
     /// iOS asks where from (the library, the camera or Files), and its library takes its time.

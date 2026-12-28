@@ -15,7 +15,7 @@ env:
 jobs:
   smoke:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Source
@@ -78,6 +78,7 @@ jobs:
             xcrun simctl boot "$dev" 2>/dev/null; xcrun simctl bootstatus "$dev" -b >/dev/null
             xcrun simctl status_bar "$dev" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
             xcrun simctl ui "$dev" appearance light
+            xcrun simctl location "$dev" set 28.6139,77.2090
             xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
               ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$OUT/$n.log" 2>&1; r=$?
             echo "== $n: exit $r"; grep -aE "SMOKE (missing|typed|the |no cursor)|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
