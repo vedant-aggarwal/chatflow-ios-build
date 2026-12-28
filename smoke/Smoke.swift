@@ -191,9 +191,10 @@ final class Smoke: XCTestCase {
                 sleep(1); shot("b0-keyboard-up")
                 for line in ["The quick brown fox jumps over the lazy dog 0123456789", "Yes, we have it. Rs 1,499. Delivery to Jaipur takes 3 days!", "aaaa bbbb cccc dddd eeee ffff gggg hhhh"] {
                     write.typeText(line)
-                    usleep(700_000)
-                    let got = write.value as? String ?? ""
-                    print("SMOKE fast typing: \(got == line ? "whole" : "\(got.count) of \(line.count): \(got)")")
+                    // Late is not lost: a busy simulator shows the last letters some seconds after they were typed.
+                    var got = "", waited = 0.0
+                    repeat { usleep(700_000); waited += 0.7; got = write.value as? String ?? "" } while got != line && waited < 12
+                    print("SMOKE fast typing: \(got == line ? "whole after \(waited) s" : "\(got.count) of \(line.count): \(got)")")
                     XCTAssertEqual(got, line, "the message box lost letters")
                     write.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: line.count + 4))
                     usleep(500_000)
@@ -216,7 +217,10 @@ final class Smoke: XCTestCase {
         if press(button("Products"), "Products") {
             sleep(3)
             if press(button("Stock"), "Stock") { sleep(4); photosLoad("Stock"); shot("b3-stock") }
-            if press(button("Maroon Banarasi"), "a product") { sleep(5); photosLoad("a product"); shot("b4-product") }
+            if press(button("Teal silk kurti"), "a product") {
+                sleep(5); photosLoad("a product"); shot("b4-product")
+                XCTAssertTrue(named("Add to catalog").exists, "the product's page didn't open")
+            }
         }
         let back = button("Back"); if back.waitForExistence(timeout: 3) { back.tap(); sleep(1) }
         if press(tab("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
