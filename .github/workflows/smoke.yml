@@ -25,6 +25,8 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in src.bin | tar -xzf - -C "$RUNNER_TEMP/app"
           echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; cat build.txt
           if [ "$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)" -lt 26 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"; fi; xcodebuild -version
+      - uses: Swatinem/rust-cache@v2
+        with: {workspaces: "${{ runner.temp }}/app", prefix-key: "smoke-sim", cache-on-failure: true}
       - name: Build the app for the simulator
         env: {IPHONEOS_DEPLOYMENT_TARGET: "17.5"}
         run: |
@@ -78,7 +80,7 @@ jobs:
             xcrun simctl ui "$dev" appearance light
             xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
               ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$OUT/$n.log" 2>&1; r=$?
-            echo "== $n: exit $r"; grep -aE "SMOKE missing|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
+            echo "== $n: exit $r"; grep -aE "SMOKE (missing|typed|the |no cursor)|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
             mkdir -p "$OUT/$n"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$n.xcresult" --output-path "$OUT/$n" >/dev/null 2>&1; find "$OUT/$n" -type f ! -name "*.png" ! -name "*.json" -delete
             [ $r = 0 ] || bad=1; xcrun simctl shutdown "$dev" 2>/dev/null
           done; ls "$OUT" "$OUT"/*/ | head -40; exit $bad

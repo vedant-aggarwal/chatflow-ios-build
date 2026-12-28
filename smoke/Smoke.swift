@@ -41,6 +41,19 @@ final class Smoke: XCTestCase {
         return true
     }
 
+    /// A tap that lands while the page still settles doesn't always bring the cursor: tapped again, as a person would.
+    func focus(_ box: XCUIElement, _ name: String) {
+        for n in 1...4 {
+            box.tap()
+            if (box.value(forKey: "hasKeyboardFocus") as? Bool) ?? false || app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+                sleep(1)
+                if n > 1 { print("SMOKE \(name) took \(n) taps") }
+                return
+            }
+        }
+        print("SMOKE no cursor in \(name)"); shot("no-cursor-\(name)")
+    }
+
     func testAReviewersWalk() throws {
         continueAfterFailure = true
         let env = ProcessInfo.processInfo.environment
@@ -55,11 +68,13 @@ final class Smoke: XCTestCase {
         for bad in ["Google account", "Continue with Google", "Create account", "Start free", "₹"] where words.contains(bad) {
             XCTFail("the iPhone sign-in shows: \(bad)")
         }
-        login.tap()
+        focus(login, "the email box")
         login.typeText(env["REVIEW_EMAIL"] ?? "")
         let password = web.secureTextFields.firstMatch
-        password.tap()
+        focus(password, "the password box")
         password.typeText((env["REVIEW_PASSWORD"] ?? "") + "\n")
+        let left = (login.exists ? login.value as? String : nil) ?? "-"
+        print("SMOKE typed: email \(left == env["REVIEW_EMAIL"] ? "whole" : left == "-" ? "gone (signed in)" : "\(left.count) letters"), password \((password.exists ? password.value as? String : nil)?.count ?? -1) of \((env["REVIEW_PASSWORD"] ?? "").count)")
         let inbox = named("Practice customer")
         if !inbox.waitForExistence(timeout: 25) { press(button("Sign in"), "sign-in button", wait: 3) }
         XCTAssertTrue(inbox.waitForExistence(timeout: 90), "no inbox after signing in")
