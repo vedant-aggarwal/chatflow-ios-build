@@ -1,0 +1,76 @@
+# Checks or builds the Chatflow app (web and Android) from src.bin, encrypted. Output leaves the
+# runner only as an encrypted artifact; the log shows counts and test names. The Android bundle
+# is unsigned: the upload key never leaves Vedant's PC, where it is signed.
+name: App
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "check, web or android", type: string, default: check}
+      version: {description: "Android version name", type: string, default: "2.1.0"}
+      code: {description: "Android version code", type: string, default: "20100"}
+      features: {description: "extra features (demo)", type: string, default: ""}
+env:
+  CHATFLOW_BACKEND: v2
+  CHATFLOW_API: https://api.chatflowdigital.in
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/out"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in src.bin | tar -xzf - -C "$RUNNER_TEMP/app"
+          echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; cat build.txt
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal >/dev/null
+          rustup target add wasm32-unknown-unknown aarch64-linux-android >/dev/null; rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with: {workspaces: "${{ runner.temp }}/app", prefix-key: "app-${{ inputs.mode }}", cache-on-failure: true}
+      - uses: cargo-bins/cargo-binstall@main
+        if: ${{ inputs.mode != 'check' }}
+      - name: Dioxus CLI
+        if: ${{ inputs.mode != 'check' }}
+        run: cargo binstall -y --no-confirm dioxus-cli@0.7.10 >/dev/null 2>&1; dx --version
+      - name: Check
+        if: ${{ inputs.mode == 'check' }}
+        env: {CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0"}
+        run: |
+          cd "$APP"; set +e
+          cargo test --lib > "$OUT/test.log" 2>&1; t=$?
+          cargo check --lib --target wasm32-unknown-unknown --no-default-features --features web,ext-css > "$OUT/wasm.log" 2>&1; w=$?
+          grep -E "\.\.\. FAILED|^error" "$OUT/test.log" | cut -c1-90 | sort | uniq -c | head -40
+          echo "tests exit $t: $(grep -E '^test result' "$OUT/test.log")"; echo "wasm check exit $w: $(grep -c '^error' "$OUT/wasm.log") errors, $(grep -c '^warning' "$OUT/wasm.log") warnings"
+          exit $((t + w))
+      - name: Web
+        if: ${{ inputs.mode == 'web' }}
+        env: {CARGO_PROFILE_WASM_RELEASE_STRIP: "false", FEAT: "${{ inputs.features }}"}
+        run: |
+          cd "$APP"; f=web,ext-css; [ -z "$FEAT" ] || f="$f,$FEAT"
+          dx build --release --keep-names --web --features "$f" --no-default-features > "$OUT/web.log" 2>&1 || { grep -E '^error|ERROR' "$OUT/web.log" | head -20; exit 1; }
+          pub=target/dx/chatflow/release/web/public; test -f $pub/index.html
+          node tools/web-post.mjs $pub src/bundle.css; tar -C $pub -czf "$OUT/site.tgz" .; ls -la "$OUT"
+      - name: Android
+        if: ${{ inputs.mode == 'android' }}
+        env: {FEAT: "${{ inputs.features }}", VN: "${{ inputs.version }}", VC: "${{ inputs.code }}", CHATFLOW_ANALYTICS: "off"}
+        run: |
+          cd "$APP"; f=mobile; [ -z "$FEAT" ] || f="$f,$FEAT"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" JAVA_HOME="$JAVA_HOME_17_X64" ANDROID_SDK_ROOT="$ANDROID_HOME"
+          project=target/dx/chatflow/release/android/app
+          dx build --android --release --target aarch64-linux-android --features "$f" --no-default-features > "$OUT/dx.log" 2>&1 || true
+          ls $project/app/src/main/jniLibs/arm64-v8a/*.so >/dev/null 2>&1 || { grep -E '^error|ERROR' "$OUT/dx.log" | head -20; exit 1; }
+          python3 tools/android-native.py --profile release --project $project --version-code "$VC" --version-name "$VN" --build --bundle > "$OUT/gradle.log" 2>&1 || { grep -E "^e:|error:|FAILED|What went wrong" -A3 "$OUT/gradle.log" | head -30; exit 1; }
+          find $project/app/build/outputs \( -name '*.apk' -o -name '*.aab' \) -exec cp {} "$OUT/" \; ; ls -la "$OUT"
+      - name: Seal the output
+        if: always()
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          cd "$OUT" && for f in *; do [ -f "$f" ] && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SRC_KEY -in "$f" -out "$f.enc" && rm "$f"; done; ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: app-out, path: "${{ runner.temp }}/out/*.enc", retention-days: 5}
