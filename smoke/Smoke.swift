@@ -29,6 +29,12 @@ final class Smoke: XCTestCase {
         web.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
     }
 
+    /// A place in the bar (its label may carry a count: "Inbox 2").
+    func tab(_ words: String) -> XCUIElement {
+        let plain = web.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
+        return plain.exists ? plain : web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
+    }
+
     @discardableResult
     func press(_ what: XCUIElement, _ name: String, wait: TimeInterval = 20) -> Bool {
         guard what.waitForExistence(timeout: wait) else {
@@ -144,11 +150,12 @@ final class Smoke: XCTestCase {
         signIn()
         if press(named("Practice customer"), "the practice chat") {
             sleep(3)
-            press(button("Reply as the shop"), "reply as the shop", wait: 6)
+            press(named("Reply as the shop"), "reply as the shop", wait: 6)
             sleep(1)
             let write = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.firstMatch
             if press(write, "the message box") {
                 keyboardReady()
+                sleep(1); shot("b0-keyboard-up")
                 for line in ["The quick brown fox jumps over the lazy dog 0123456789", "Yes, we have it. Rs 1,499. Delivery to Jaipur takes 3 days!", "aaaa bbbb cccc dddd eeee ffff gggg hhhh"] {
                     write.typeText(line)
                     usleep(700_000)
@@ -160,6 +167,9 @@ final class Smoke: XCTestCase {
                 }
             }
             shot("b1-reply-box")
+            // The box being typed in sits right above the keyboard, and the chat's name is still at the top.
+            let keys = app.keyboards.firstMatch
+            if keys.exists { let gap = keys.frame.minY - write.frame.maxY; print("SMOKE box to keyboard: \(Int(gap)) points, box at \(Int(write.frame.minY))"); XCTAssertTrue(gap > -4 && gap < 190, "the message box isn't above the keyboard") }
         }
         if app.frame.width < 700 { press(button("Back to chats"), "back") }
         if press(named("Priya Sharma"), "Priya's chat") {
@@ -174,15 +184,16 @@ final class Smoke: XCTestCase {
             if press(button("Maroon Banarasi"), "a product") { sleep(5); photosLoad("a product"); shot("b4-product") }
         }
         if app.frame.width < 700 { let back = button("Back"); if back.waitForExistence(timeout: 3) { back.tap(); sleep(1) } }
-        if press(button("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
-        if press(button("Settings"), "Settings") {
+        if press(tab("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
+        if press(tab("Settings"), "Settings") {
             sleep(3)
-            if press(button("Account"), "Account") { sleep(3); shot("b6-account"); XCTAssertTrue(named("Delete my account").waitForExistence(timeout: 8), "no way to delete the account") }
+            let account = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Account'")).firstMatch
+            if press(account, "Account") { sleep(3); shot("b6-account"); XCTAssertTrue(named("Delete my account").waitForExistence(timeout: 8), "no way to delete the account"); shot("b6-delete") }
         }
         if app.frame.width >= 700 {
             XCUIDevice.shared.orientation = .landscapeLeft
             sleep(3)
-            press(button("Inbox"), "Inbox")
+            press(tab("Inbox"), "Inbox")
             sleep(3)
             shot("b7-sideways")
             XCUIDevice.shared.orientation = .portrait
