@@ -205,4 +205,34 @@ final class Smoke: XCTestCase {
         }
         XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
     }
+
+    /// A photo from the phone's own library goes into a chat (on 28 Dec 2026 the picker opened on no phone at all).
+    func testCAPhotoGoesOut() throws {
+        continueAfterFailure = true
+        signIn()
+        guard press(named("Practice customer"), "the practice chat") else { return }
+        sleep(3)
+        press(named("Write as the customer"), "write as the customer", wait: 6)
+        sleep(1)
+        let before = web.images.count
+        guard press(button("Send a photo as the customer"), "the photo button") else { return }
+        sleep(2)
+        shot("c0-where-from")
+        // iOS asks where from: the library, the camera or Files.
+        let library = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo Library'")).firstMatch
+        guard library.waitForExistence(timeout: 8) else { XCTFail("no picker opened"); print("SMOKE picker: \(app.buttons.allElementsBoundByIndex.prefix(20).map(\.label))"); return }
+        library.tap()
+        sleep(4)
+        shot("c1-library")
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo'")).firstMatch
+        if photo.waitForExistence(timeout: 12) { photo.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.45)).tap() }
+        sleep(2)
+        for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
+        sleep(12)
+        shot("c2-sent")
+        XCTAssertFalse(named("could not be read").exists, "the photo could not be read")
+        print("SMOKE pictures in the chat: \(before) before, \(web.images.count) after")
+        XCTAssertGreaterThan(web.images.count, before, "the photo is not in the chat")
+        XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
+    }
 }
