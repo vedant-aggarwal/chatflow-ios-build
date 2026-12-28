@@ -1,0 +1,85 @@
+# The real iPhone app in the simulators, signed in to the made-up review shop on the live server: what an
+# App Store reviewer sees. Source encrypted as for the builds; screenshots leave only encrypted.
+name: iPhone smoke
+on: workflow_dispatch
+env:
+  CHATFLOW_BACKEND: v2
+  CHATFLOW_API: https://api.chatflowdigital.in
+  CARGO_TERM_COLOR: never
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/out"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in src.bin | tar -xzf - -C "$RUNNER_TEMP/app"
+          echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; cat build.txt; xcodebuild -version
+      - name: Build the app for the simulator
+        env: {IPHONEOS_DEPLOYMENT_TARGET: "17.5"}
+        run: |
+          rustup toolchain install stable --profile minimal >/dev/null && rustup target add aarch64-apple-ios-sim >/dev/null
+          cd "$APP"
+          cargo build --release --lib --target aarch64-apple-ios-sim --features mobile > "$RUNNER_TEMP/cargo.log" 2>&1 || { grep -E '^error' "$RUNNER_TEMP/cargo.log" | head; exit 1; }
+          mkdir -p target/aarch64-apple-ios/release ios/Smoke
+          cp target/aarch64-apple-ios-sim/release/libchatflow.a target/aarch64-apple-ios/release/libchatflow.a
+          cp "$GITHUB_WORKSPACE/smoke/Smoke.swift" ios/Smoke/
+          python3 - <<'PY'
+          p="ios/project.yml"; s=open(p).read().rstrip("\n")+"\n"
+          s+="""  SmokeUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [Smoke]
+              dependencies: [{target: Chatflow}]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: in.wonderbazar.chatflow.smoke
+                  GENERATE_INFOPLIST_FILE: YES
+                  TEST_TARGET_NAME: Chatflow
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          schemes:
+            Smoke:
+              build:
+                targets: {Chatflow: all, SmokeUITests: [test]}
+              test:
+                config: Release
+                targets: [SmokeUITests]
+          """.replace("\n          ","\n")
+          open(p,"w").write(s)
+          PY
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen >/dev/null
+          cd ios && xcodegen generate >/dev/null && xcodebuild -list -project Chatflow.xcodeproj | sed -n 1,20p
+      - name: Walk it on an iPhone and an iPad
+        env:
+          TEST_RUNNER_REVIEW_EMAIL: ${{ secrets.REVIEW_EMAIL }}
+          TEST_RUNNER_REVIEW_PASSWORD: ${{ secrets.REVIEW_PASSWORD }}
+        run: |
+          cd "$APP"; set +e; bad=0
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re
+          d=json.load(sys.stdin)['devices']; pat=re.compile(sys.argv[1])
+          c=[x for k,v in sorted(d.items()) if 'iOS' in k for x in v if pat.search(x['name'])]
+          print(c[-1]['udid'] if c else '')" "$1"; }
+          for one in "iphone:iPhone 1[6-9] Pro Max" "ipad:iPad Pro 13"; do
+            n=${one%%:*}; dev=$(pick "${one#*:}"); [ -n "$dev" ] || { echo "no simulator for $n"; bad=1; continue; }
+            xcrun simctl boot "$dev" 2>/dev/null; xcrun simctl bootstatus "$dev" -b >/dev/null
+            xcrun simctl status_bar "$dev" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+            xcrun simctl ui "$dev" appearance light
+            xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
+              ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$OUT/$n.log" 2>&1; r=$?
+            echo "== $n: exit $r"; grep -aE "SMOKE missing|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
+            mkdir -p "$OUT/$n"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$n.xcresult" --output-path "$OUT/$n" >/dev/null 2>&1
+            [ $r = 0 ] || bad=1; xcrun simctl shutdown "$dev" 2>/dev/null
+          done; ls "$OUT" "$OUT"/*/ | head -40; exit $bad
+      - name: Seal the output
+        if: always()
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          cd "$OUT" && tar -czf ../smoke.tgz . && mkdir -p ../sealed && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SRC_KEY -in ../smoke.tgz -out ../sealed/smoke.tgz.enc && ls -la ../sealed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: smoke-out, path: "${{ runner.temp }}/sealed", retention-days: 3}
