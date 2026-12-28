@@ -83,16 +83,28 @@ final class Smoke: XCTestCase {
             }
             let privacy = web.links.matching(NSPredicate(format: "label == 'Privacy'")).firstMatch
             if privacy.exists { privacy.tap(); outside("0-privacy") } else { XCTFail("no privacy link on the sign-in page") }
-            focus(login, "the email box")
-            login.typeText(env["REVIEW_EMAIL"] ?? "")
+            let email = env["REVIEW_EMAIL"] ?? "", secret = env["REVIEW_PASSWORD"] ?? ""
+            focus(login, "the email box"); keyboardReady()
+            type(email, into: login) { ($0.value as? String ?? "") == email }
             let password = web.secureTextFields.firstMatch
-            focus(password, "the password box")
-            password.typeText((env["REVIEW_PASSWORD"] ?? "") + "\n")
+            focus(password, "the password box"); sleep(1)
+            type(secret, into: password) { ($0.value as? String ?? "").count == secret.count }
+            password.typeText("\n")
             if !inbox.waitForExistence(timeout: 25) { press(button("Sign in"), "sign-in button", wait: 3) }
         }
         XCTAssertTrue(inbox.waitForExistence(timeout: 90), "no inbox after signing in")
         allow()
         sleep(3)
+    }
+
+    /// Types and looks: the simulator drops a letter now and then when the keyboard has just come up; typed again then.
+    func type(_ words: String, into box: XCUIElement, _ whole: (XCUIElement) -> Bool) {
+        for n in 1...3 {
+            box.typeText(words); usleep(600_000)
+            if whole(box) { if n > 1 { print("SMOKE typed whole on try \(n)") }; return }
+            print("SMOKE letters were lost, typed again")
+            box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count + 3)); usleep(400_000)
+        }
     }
 
     /// Every photo on the screen loaded: a grey box with "Image could not load" is what a reviewer would see first.
@@ -243,7 +255,8 @@ final class Smoke: XCTestCase {
         if bubble.waitForExistence(timeout: 5) {
             bubble.press(forDuration: 1.2)
             sleep(1); shot("d0-message-menu")
-            if press(button("Copy"), "Copy", wait: 6) {
+            let copy = web.descendants(matching: .any).matching(NSPredicate(format: "label == 'Copy'")).firstMatch
+            if press(copy, "Copy", wait: 6) {
                 sleep(1)
                 let write = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.firstMatch
                 focus(write, "the message box"); keyboardReady()
@@ -311,10 +324,10 @@ final class Smoke: XCTestCase {
     /// A page opened outside the app (Safari); back in the app afterwards.
     func outside(_ name: String) {
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        let opened = safari.wait(for: .runningForeground, timeout: 15)
+        let opened = safari.wait(for: .runningForeground, timeout: 60)
         sleep(3); shot(name)
         XCTAssertTrue(opened, "\(name): nothing opened outside the app")
-        app.activate(); sleep(2)
+        app.activate(); _ = app.wait(for: .runningForeground, timeout: 20); sleep(3)
     }
 
     /// iOS asks where from (the library, the camera or Files), and its library takes its time.
@@ -324,7 +337,10 @@ final class Smoke: XCTestCase {
         library.tap()
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo'")).firstMatch
         guard photo.waitForExistence(timeout: 40) else { shot("no-photos-\(name)"); XCTFail("the library showed no photo"); return }
-        sleep(2); shot("\(name)-library"); photo.tap(); sleep(2)
+        for _ in 0..<15 where !photo.isHittable { sleep(1) }
+        sleep(2); shot("\(name)-library")
+        if photo.isHittable { photo.tap() } else { photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        sleep(2)
         for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
         let open = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Private Access to Photos'")).firstMatch
         for _ in 0..<15 where open.exists { sleep(1) }
