@@ -86,8 +86,6 @@ final class Smoke: XCTestCase {
             let password = web.secureTextFields.firstMatch
             focus(password, "the password box")
             password.typeText((env["REVIEW_PASSWORD"] ?? "") + "\n")
-            let left = (login.exists ? login.value as? String : nil) ?? "-"
-            print("SMOKE typed: email \(left == env["REVIEW_EMAIL"] ? "whole" : left == "-" ? "gone (signed in)" : "\(left.count) letters"), password \((password.exists ? password.value as? String : nil)?.count ?? -1) of \((env["REVIEW_PASSWORD"] ?? "").count)")
             if !inbox.waitForExistence(timeout: 25) { press(button("Sign in"), "sign-in button", wait: 3) }
         }
         XCTAssertTrue(inbox.waitForExistence(timeout: 90), "no inbox after signing in")
@@ -238,8 +236,9 @@ final class Smoke: XCTestCase {
         guard photo.waitForExistence(timeout: 40) else { shot("no-photos-\(name)"); XCTFail("the library showed no photo"); return }
         sleep(2); shot("\(name)-library"); photo.tap(); sleep(2)
         for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
-        for _ in 0..<15 where photo.exists { sleep(1) }
-        XCTAssertFalse(photo.exists, "the library stayed open")
+        let open = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Private Access to Photos'")).firstMatch
+        for _ in 0..<15 where open.exists { sleep(1) }
+        XCTAssertFalse(open.exists, "the library stayed open")
     }
 
     func fine(_ what: String) {
