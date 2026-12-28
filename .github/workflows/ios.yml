@@ -12,6 +12,10 @@ on:
         description: Upload to App Store Connect (TestFlight)
         type: boolean
         default: true
+      runner:
+        description: The Mac (macos-26, or macos-15 when none of those is free)
+        type: string
+        default: macos-26
 env:
   BUNDLE_ID: in.wonderbazar.chatflow
   CHATFLOW_BACKEND: v2
@@ -19,7 +23,7 @@ env:
   CARGO_TERM_COLOR: never
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
