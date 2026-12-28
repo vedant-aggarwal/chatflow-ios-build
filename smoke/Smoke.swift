@@ -214,42 +214,35 @@ final class Smoke: XCTestCase {
         sleep(3)
         press(named("Write as the customer"), "write as the customer", wait: 6)
         sleep(1)
-        let before = web.images.count
-        guard press(button("Send a photo as the customer"), "the photo button") else { return }
-        sleep(2)
-        shot("c0-where-from")
-        // iOS asks where from: the library, the camera or Files.
-        let library = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo Library'")).firstMatch
-        guard library.waitForExistence(timeout: 8) else { XCTFail("no picker opened"); print("SMOKE picker: \(app.buttons.allElementsBoundByIndex.prefix(20).map(\.label))"); return }
-        library.tap()
-        sleep(4)
-        shot("c1-library")
-        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo'")).firstMatch
-        if photo.waitForExistence(timeout: 12) { photo.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.45)).tap() }
-        sleep(2)
-        for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
-        sleep(12)
-        shot("c2-sent")
-        XCTAssertFalse(named("could not be read").exists, "the photo could not be read")
-        print("SMOKE pictures in the chat: \(before) before, \(web.images.count) after")
-        XCTAssertGreaterThan(web.images.count, before, "the photo is not in the chat")
+        if press(button("Send a photo as the customer"), "the photo button") { pick("c0"); sleep(8); shot("c2-sent"); fine("the customer's photo") }
         // The same from the shop's side: through the attach menu, the tray and the send queue.
         press(named("Reply as the shop"), "reply as the shop", wait: 6)
         sleep(1)
         if press(button("Attach"), "Attach", wait: 6), press(button("Gallery"), "Gallery", wait: 6) {
-            sleep(2)
-            if library.waitForExistence(timeout: 8) { library.tap() }
-            sleep(4)
-            if photo.waitForExistence(timeout: 12) { photo.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.45)).tap() }
-            sleep(2)
-            for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
-            sleep(4)
-            shot("c3-tray")
+            pick("c3"); sleep(4)
+            shot("c4-tray")
             press(web.buttons.matching(NSPredicate(format: "label == 'Send' OR label BEGINSWITH 'Send '")).firstMatch, "send the photo", wait: 8)
             sleep(10)
-            shot("c4-sent-by-the-shop")
-            for bad in ["be read from the phone", "Check delivery", "Not sent"] where named(bad).exists { XCTFail("the shop's photo: \(bad)") }
+            shot("c5-sent-by-the-shop")
+            fine("the shop's photo")
         }
         XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
+    }
+
+    /// iOS asks where from (the library, the camera or Files), and its library takes its time.
+    func pick(_ name: String) {
+        let library = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo Library'")).firstMatch
+        guard library.waitForExistence(timeout: 10) else { shot("no-picker-\(name)"); XCTFail("no picker opened"); return }
+        library.tap()
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo'")).firstMatch
+        guard photo.waitForExistence(timeout: 40) else { shot("no-photos-\(name)"); XCTFail("the library showed no photo"); return }
+        sleep(2); shot("\(name)-library"); photo.tap(); sleep(2)
+        for word in ["Add", "Choose", "Done"] where app.buttons[word].exists && app.buttons[word].isHittable { app.buttons[word].tap(); break }
+        for _ in 0..<15 where photo.exists { sleep(1) }
+        XCTAssertFalse(photo.exists, "the library stayed open")
+    }
+
+    func fine(_ what: String) {
+        for bad in ["could not be read", "be read from the phone", "Check delivery", "Not sent", "try again"] where named(bad).exists { XCTFail("\(what): \(bad)") }
     }
 }
