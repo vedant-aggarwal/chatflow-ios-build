@@ -29,6 +29,11 @@ final class Smoke: XCTestCase {
         web.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
     }
 
+    /// A choice in the attach menu: a menu item to iOS 26, a button to iOS 27.
+    func tile(_ words: String) -> XCUIElement {
+        web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).firstMatch
+    }
+
     /// A place in the bar (its label may carry a count: "Inbox 2").
     func tab(_ words: String) -> XCUIElement {
         let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@ OR label BEGINSWITH %@", words, " " + words, words + " ")
@@ -230,7 +235,7 @@ final class Smoke: XCTestCase {
         // The same from the shop's side: through the attach menu, the tray and the send queue.
         press(named("Reply as the shop"), "reply as the shop", wait: 6)
         sleep(1)
-        if press(button("Attach"), "Attach", wait: 6), press(button("Gallery"), "Gallery", wait: 6) {
+        if press(button("Attach"), "Attach", wait: 6), press(tile("Gallery"), "Gallery", wait: 6) {
             pick("c3"); sleep(4)
             shot("c4-tray")
             press(web.buttons.matching(NSPredicate(format: "label == 'Send' OR label BEGINSWITH 'Send '")).firstMatch, "send the photo", wait: 8)
@@ -276,7 +281,7 @@ final class Smoke: XCTestCase {
             XCTAssertFalse(named("too short").exists, "nine seconds were too short")
             print("SMOKE voice note: \(named("No sound came").exists ? "no sound in this simulator" : "sent")")
         }
-        if press(button("Attach"), "Attach", wait: 6), press(button("Location"), "Location", wait: 6) {
+        if press(button("Attach"), "Attach", wait: 6), press(tile("Location"), "Location", wait: 6) {
             sleep(1)
             if press(button("current location"), "my current location", wait: 6) {
                 let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -318,7 +323,9 @@ final class Smoke: XCTestCase {
         XCTAssertTrue(up, "\(name): no share sheet opened")
         guard up else { return }
         for close in [app.buttons["header.closeButton"], app.navigationBars.buttons["Close"], app.buttons["Close"]] where close.exists && close.isHittable { close.tap(); sleep(2); return }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap(); sleep(2)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        for _ in 0..<10 where sheet.exists || save.exists { sleep(1) }
+        sleep(3)
     }
 
     /// A page opened outside the app (Safari); back in the app afterwards.
