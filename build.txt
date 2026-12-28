@@ -1,1 +1,1 @@
-chatflow-rs 2e1758d
+chatflow-rs ea822c0
