@@ -54,52 +54,79 @@ final class Smoke: XCTestCase {
         print("SMOKE no cursor in \(name)"); shot("no-cursor-\(name)")
     }
 
-    func testAReviewersWalk() throws {
-        continueAfterFailure = true
+    /// Signs in as a fast typist would, or goes on where the app is signed in already.
+    func signIn() {
         let env = ProcessInfo.processInfo.environment
         app.launch()
         XCTAssertTrue(web.waitForExistence(timeout: 60), "no web view")
-        let login = web.textFields.firstMatch
-        XCTAssertTrue(login.waitForExistence(timeout: 90), "no sign-in")
-        sleep(2)
-        shot("0-sign-in")
-        let words = web.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label).joined(separator: " | ")
-        print("SMOKE sign-in says: \(words)")
-        for bad in ["Google account", "Continue with Google", "Create account", "Start free", "₹"] where words.contains(bad) {
-            XCTFail("the iPhone sign-in shows: \(bad)")
-        }
-        focus(login, "the email box")
-        login.typeText(env["REVIEW_EMAIL"] ?? "")
-        let password = web.secureTextFields.firstMatch
-        focus(password, "the password box")
-        password.typeText((env["REVIEW_PASSWORD"] ?? "") + "\n")
-        let left = (login.exists ? login.value as? String : nil) ?? "-"
-        print("SMOKE typed: email \(left == env["REVIEW_EMAIL"] ? "whole" : left == "-" ? "gone (signed in)" : "\(left.count) letters"), password \((password.exists ? password.value as? String : nil)?.count ?? -1) of \((env["REVIEW_PASSWORD"] ?? "").count)")
         let inbox = named("Practice customer")
-        if !inbox.waitForExistence(timeout: 25) { press(button("Sign in"), "sign-in button", wait: 3) }
+        let login = web.textFields.firstMatch
+        for _ in 0..<45 { if login.exists || inbox.exists { break }; sleep(2) }
+        if !inbox.exists {
+            XCTAssertTrue(login.exists, "no sign-in")
+            sleep(2)
+            shot("0-sign-in")
+            let words = web.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label).joined(separator: " | ")
+            print("SMOKE sign-in says: \(words)")
+            for bad in ["Google account", "Continue with Google", "Create account", "Start free", "₹"] where words.contains(bad) {
+                XCTFail("the iPhone sign-in shows: \(bad)")
+            }
+            focus(login, "the email box")
+            login.typeText(env["REVIEW_EMAIL"] ?? "")
+            let password = web.secureTextFields.firstMatch
+            focus(password, "the password box")
+            password.typeText((env["REVIEW_PASSWORD"] ?? "") + "\n")
+            let left = (login.exists ? login.value as? String : nil) ?? "-"
+            print("SMOKE typed: email \(left == env["REVIEW_EMAIL"] ? "whole" : left == "-" ? "gone (signed in)" : "\(left.count) letters"), password \((password.exists ? password.value as? String : nil)?.count ?? -1) of \((env["REVIEW_PASSWORD"] ?? "").count)")
+            if !inbox.waitForExistence(timeout: 25) { press(button("Sign in"), "sign-in button", wait: 3) }
+        }
         XCTAssertTrue(inbox.waitForExistence(timeout: 90), "no inbox after signing in")
         allow()
-        sleep(5)
+        sleep(3)
+    }
+
+    /// Every photo on the screen loaded: a grey box with "Image could not load" is what a reviewer would see first.
+    func photosLoad(_ place: String) {
+        for text in ["Image could not load", "Photo unavailable", "Image unavailable", "Loading photo"] where named(text).exists {
+            shot("photo-missing-\(place)")
+            XCTFail("\(place): \(text)")
+        }
+        print("SMOKE photos in \(place): \(web.images.count) pictures")
+    }
+
+    /// The keyboard's own welcome page ("Type English and Hindi") covers the first letters typed under it.
+    func keyboardReady() {
+        for where_ in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] where where_.buttons["Continue"].waitForExistence(timeout: 2) { where_.buttons["Continue"].tap(); sleep(1) }
+    }
+
+    func testAReviewersWalk() throws {
+        continueAfterFailure = true
+        signIn()
         shot("1-inbox")
 
-        if press(named("Priya Sharma"), "Priya's chat") { sleep(4); shot("4-order-chat") }
+        if press(named("Priya Sharma"), "Priya's chat") { sleep(7); photosLoad("the order chat"); shot("4-order-chat") }
         if app.frame.width < 700 { press(button("Back to chats"), "back") }
         sleep(2)
         if press(named("Practice customer"), "the practice chat") {
             sleep(3)
             let write = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.matching(NSPredicate(format: "label CONTAINS[c] 'customer' OR placeholderValue CONTAINS[c] 'customer'")).firstMatch
             if press(write, "the customer's box") {
+                keyboardReady()
                 write.typeText("Do you have blue sarees?")
                 sleep(1)
+                let typed = write.value as? String ?? ""
+                print("SMOKE chat box holds: \(typed)")
+                XCTAssertEqual(typed, "Do you have blue sarees?", "the chat box lost letters")
                 press(button("Send as the customer"), "send", wait: 5)
                 sleep(16)
                 shot("2-ai-answers")
                 XCTAssertTrue(named("AI assistant").exists || named("₹").exists, "the AI didn't answer in 16 s")
+                photosLoad("the AI's answer")
             }
         }
         if app.frame.width < 700 { press(button("Back to chats"), "back") }
         sleep(1)
-        if press(button("Products"), "Products") { sleep(6); shot("3-products") }
+        if press(button("Products"), "Products") { sleep(8); photosLoad("Products"); shot("3-products") }
         if press(button("Studio"), "Studio") { sleep(4); shot("5-studio") }
         if press(button("Settings"), "Settings") {
             sleep(3)
@@ -107,6 +134,58 @@ final class Smoke: XCTestCase {
             let all = web.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
             print("SMOKE settings says: \(all.prefix(1500))")
             for bad in ["Plan & billing", "Upgrade", "Pay "] where all.contains(bad) { XCTFail("settings on iPhone shows: \(bad)") }
+        }
+        XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
+    }
+
+    /// What else a curious reviewer tries: typing fast, a photo full screen, a product, the AI's page, the account page, the iPad on its side.
+    func testBTheRest() throws {
+        continueAfterFailure = true
+        signIn()
+        if press(named("Practice customer"), "the practice chat") {
+            sleep(3)
+            press(button("Reply as the shop"), "reply as the shop", wait: 6)
+            sleep(1)
+            let write = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.firstMatch
+            if press(write, "the message box") {
+                keyboardReady()
+                for line in ["The quick brown fox jumps over the lazy dog 0123456789", "Yes, we have it. Rs 1,499. Delivery to Jaipur takes 3 days!", "aaaa bbbb cccc dddd eeee ffff gggg hhhh"] {
+                    write.typeText(line)
+                    usleep(700_000)
+                    let got = write.value as? String ?? ""
+                    print("SMOKE fast typing: \(got == line ? "whole" : "\(got.count) of \(line.count): \(got)")")
+                    XCTAssertEqual(got, line, "the message box lost letters")
+                    write.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: line.count + 4))
+                    usleep(500_000)
+                }
+            }
+            shot("b1-reply-box")
+        }
+        if app.frame.width < 700 { press(button("Back to chats"), "back") }
+        if press(named("Priya Sharma"), "Priya's chat") {
+            sleep(6)
+            if press(button("Open photo"), "the photo", wait: 8) { sleep(4); shot("b2-photo-open"); press(button("Close"), "close the photo", wait: 5) }
+            sleep(1)
+        }
+        if app.frame.width < 700 { press(button("Back to chats"), "back") }
+        if press(button("Products"), "Products") {
+            sleep(3)
+            if press(button("Stock"), "Stock") { sleep(4); photosLoad("Stock"); shot("b3-stock") }
+            if press(button("Maroon Banarasi"), "a product") { sleep(5); photosLoad("a product"); shot("b4-product") }
+        }
+        if app.frame.width < 700 { let back = button("Back"); if back.waitForExistence(timeout: 3) { back.tap(); sleep(1) } }
+        if press(button("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
+        if press(button("Settings"), "Settings") {
+            sleep(3)
+            if press(button("Account"), "Account") { sleep(3); shot("b6-account"); XCTAssertTrue(named("Delete my account").waitForExistence(timeout: 8), "no way to delete the account") }
+        }
+        if app.frame.width >= 700 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(3)
+            press(button("Inbox"), "Inbox")
+            sleep(3)
+            shot("b7-sideways")
+            XCUIDevice.shared.orientation = .portrait
         }
         XCTAssertEqual(app.state, .runningForeground, "the app isn't running any more")
     }
