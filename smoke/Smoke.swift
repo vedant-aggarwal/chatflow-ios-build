@@ -309,7 +309,11 @@ final class Smoke: XCTestCase {
                 for asker in [app, board] where asker.staticTexts.matching(NSPredicate(format: "label CONTAINS 'index.html'")).firstMatch.exists { XCTFail("the page asked for the location by itself") }
                 shot("d2-location")
             }
-            for word in ["Close", "Back"] where button(word).exists { button(word).tap(); sleep(1) }
+            // "Close" is the dimmed page behind the sheet: tapped above the sheet, not in the middle, which the sheet covers.
+            let beside = button("Close")
+            if beside.exists { beside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap() }
+            for _ in 0..<6 where button("Send location").exists || button("current location").exists { sleep(1) }
+            XCTAssertFalse(button("Send location").exists || button("current location").exists, "the location sheet doesn't close")
         }
         if app.frame.width < 700, button("Back to chats").exists { button("Back to chats").tap() }
         // Keep and share a photo.
@@ -340,10 +344,19 @@ final class Smoke: XCTestCase {
         sleep(2); shot(name)
         XCTAssertTrue(up, "\(name): no share sheet opened")
         guard up else { return }
-        for close in [app.buttons["header.closeButton"], app.navigationBars.buttons["Close"], app.buttons["Close"]] where close.exists && close.isHittable { close.tap(); sleep(2); return }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-        for _ in 0..<10 where sheet.exists || save.exists { sleep(1) }
-        sleep(3)
+        // Its X, or the dimmed page above it. Not higher up: beside the camera iOS keeps a tap to itself, the sheet stayed
+        // open, and the next tap in the app only closed it ("no share sheet opened", 29 Dec 2026).
+        let open = { sheet.exists || save.exists }
+        for close in [app.buttons["header.closeButton"], app.navigationBars.buttons["Close"], app.buttons["Close"]] where close.exists && close.isHittable { close.tap(); break }
+        var taps = 0
+        while true {
+            for _ in 0..<4 where open() { sleep(1) }
+            if !open() || taps == 3 { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: [0.2, 0.15, 0.25][taps])).tap(); taps += 1
+        }
+        print("SMOKE \(name): closed after \(taps) taps beside it")
+        if open() { shot("\(name)-still-open") }
+        XCTAssertFalse(open(), "\(name): the share sheet doesn't close")
     }
 
     /// A page opened outside the app (Safari); back in the app afterwards.
@@ -360,7 +373,8 @@ final class Smoke: XCTestCase {
         let library = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo Library'")).firstMatch
         guard library.waitForExistence(timeout: 10) else { shot("no-picker-\(name)"); XCTFail("no picker opened"); return }
         library.tap()
-        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo'")).firstMatch
+        // A picture of the library's grid. By its words alone the iPad's side bar came first (a symbol called "photo.on.rectangle").
+        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info' OR label BEGINSWITH 'Photo, '")).firstMatch
         guard photo.waitForExistence(timeout: 40) else { shot("no-photos-\(name)"); XCTFail("the library showed no photo"); return }
         for _ in 0..<15 where !photo.isHittable { sleep(1) }
         sleep(2); shot("\(name)-library")
