@@ -8,6 +8,10 @@ on:
         description: The Mac (macos-26, or macos-15 when none of those is free)
         type: string
         default: macos-26
+      only:
+        description: One test of the walk (testAReviewersWalk), or empty for all
+        type: string
+        default: ""
 env:
   CHATFLOW_BACKEND: v2
   CHATFLOW_API: https://api.chatflowdigital.in
@@ -66,8 +70,9 @@ jobs:
         env:
           TEST_RUNNER_REVIEW_EMAIL: ${{ secrets.REVIEW_EMAIL }}
           TEST_RUNNER_REVIEW_PASSWORD: ${{ secrets.REVIEW_PASSWORD }}
+          ONLY: ${{ inputs.only }}
         run: |
-          cd "$APP"; set +e; bad=0
+          cd "$APP"; set +e; bad=0; only=(); [ -z "$ONLY" ] || for t in $ONLY; do only+=("-only-testing:SmokeUITests/Smoke/$t"); done
           pick() { xcrun simctl list devices available -j | python3 -c "
           import json,sys,re
           d=json.load(sys.stdin)['devices']; pat=re.compile(sys.argv[1])
@@ -79,7 +84,7 @@ jobs:
             xcrun simctl status_bar "$dev" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
             xcrun simctl ui "$dev" appearance light
             xcrun simctl location "$dev" set 28.6139,77.2090
-            xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
+            xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" "${only[@]}" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
               ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$OUT/$n.log" 2>&1; r=$?
             echo "== $n: exit $r"; grep -aE "SMOKE (missing|typed|the |no cursor)|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
             mkdir -p "$OUT/$n"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$n.xcresult" --output-path "$OUT/$n" >/dev/null 2>&1; find "$OUT/$n" -type f ! -name "*.png" ! -name "*.json" -delete

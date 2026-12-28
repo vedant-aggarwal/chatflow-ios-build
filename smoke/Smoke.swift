@@ -1,4 +1,5 @@
 // What an App Store reviewer does, on the real app and the real server, signed in to the made-up review shop.
+import UIKit
 import XCTest
 
 final class Smoke: XCTestCase {
@@ -112,6 +113,16 @@ final class Smoke: XCTestCase {
         }
     }
 
+    /// The app has the whole screen: on iOS 26.0 to 26.3 a strip as high as the clock's and the home bar's lay empty under everything (29 Dec 2026).
+    func reachesTheBottom(_ place: String) {
+        let screen = app.frame, page = web.frame
+        print("SMOKE \(place): iOS \(UIDevice.current.systemVersion), screen \(Int(screen.width))x\(Int(screen.height)), page \(Int(page.minY)) to \(Int(page.maxY))")
+        if screen.width < 700 {
+            let bar = tab("Settings"); let left = Int(screen.maxY - bar.frame.maxY); print("SMOKE \(place): the bar's last item ends \(left) points above the edge")
+            XCTAssertLessThan(left, 60, "an empty strip under the app")
+        }
+    }
+
     /// Every photo on the screen loaded: a grey box with "Image could not load" is what a reviewer would see first.
     func photosLoad(_ place: String) {
         for text in ["Image could not load", "Photo unavailable", "Image unavailable", "Loading photo"] where named(text).exists {
@@ -130,6 +141,7 @@ final class Smoke: XCTestCase {
         continueAfterFailure = true
         signIn()
         shot("1-inbox")
+        reachesTheBottom("Inbox")
 
         if press(named("Priya Sharma"), "Priya's chat") { sleep(7); photosLoad("the order chat"); shot("4-order-chat") }
         if app.frame.width < 700 { press(button("Back to chats"), "back") }
@@ -195,6 +207,8 @@ final class Smoke: XCTestCase {
         if app.frame.width < 700 { press(button("Back to chats"), "back") }
         if press(named("Priya Sharma"), "Priya's chat") {
             sleep(6)
+            let box = web.textViews.firstMatch.exists ? web.textViews.firstMatch : web.textFields.firstMatch
+            if box.exists, !app.keyboards.firstMatch.exists { let left = Int(app.frame.maxY - box.frame.maxY); print("SMOKE chat: the message box ends \(left) points above the edge"); XCTAssertLessThan(left, 75, "an empty strip under the chat") }
             if press(button("Open photo"), "the photo", wait: 8) { sleep(4); shot("b2-photo-open"); press(button("Close"), "close the photo", wait: 5) }
             sleep(1)
         }
