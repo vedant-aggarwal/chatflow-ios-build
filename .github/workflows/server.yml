@@ -1,0 +1,86 @@
+# Checks, tests or builds the Chatflow server. The source is server.bin, encrypted; compiler and
+# test output leaves this runner only as an encrypted artifact. The log shows counts and test names.
+name: Server
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check, test or release
+        type: string
+        default: test
+      args:
+        description: cargo test arguments
+        type: string
+        default: --workspace
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    services:
+      postgres:
+        image: postgres:18
+        env: {POSTGRES_PASSWORD: runner, POSTGRES_USER: postgres}
+        ports: ["54318:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20 --shm-size 1g
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          mkdir -p "$RUNNER_TEMP/srv" "$RUNNER_TEMP/out"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in server.bin | tar -xzf - -C "$RUNNER_TEMP/srv"
+          echo "SRV=$RUNNER_TEMP/srv" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV
+          echo "SHA=$(cat server.txt)" >> $GITHUB_ENV; cut -c1-12 server.txt; nproc; free -g | sed -n 2p; df -h / | tail -1
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal -c rustfmt -c clippy >/dev/null && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with: {workspaces: "${{ runner.temp }}/srv", prefix-key: "srv-${{ inputs.mode == 'release' && 'rel' || 'dev' }}", cache-on-failure: true}
+      - name: Postgres for the tests
+        run: |
+          printf runner > "$RUNNER_TEMP/pgpw"; echo "CHATFLOW_PG_PASSWORD_FILE=$RUNNER_TEMP/pgpw" >> $GITHUB_ENV
+          PGPASSWORD=runner psql -h 127.0.0.1 -p 54318 -U postgres -c "alter system set max_connections=400" -c "alter system set fsync=off" -c "alter system set synchronous_commit=off" -c "alter system set full_page_writes=off" >/dev/null
+          docker restart "$(docker ps -q --filter ancestor=postgres:18)" >/dev/null; sleep 6
+          PGPASSWORD=runner psql -h 127.0.0.1 -p 54318 -U postgres -Atc "show max_connections"
+      - name: Format and lint
+        if: ${{ inputs.mode == 'check' }}
+        run: |
+          cd "$SRV"; set +e
+          cargo fmt --all -- --check > "$OUT/fmt.log" 2>&1; f=$?
+          cargo clippy --workspace --all-targets -- -D warnings > "$OUT/clippy.log" 2>&1; c=$?
+          echo "fmt $f, clippy $c ($(grep -c '^error' "$OUT/clippy.log") errors)"; exit $((f + c))
+      - name: Test
+        if: ${{ inputs.mode == 'test' }}
+        env: {ARGS: "${{ inputs.args }}"}
+        run: |
+          cd "$SRV"; set +e
+          cargo test --no-fail-fast $ARGS > "$OUT/test.log" 2>&1; r=$?
+          grep -E "^test result|\.\.\. FAILED|^error: could not compile|panicked at" "$OUT/test.log" | sed -E "s/panicked at .*/panicked/" | sort | uniq -c | sort -rn | head -80
+          grep -E "^test result" "$OUT/test.log" | awk '{p+=$4; f+=$6; i+=$8} END {print "passed " p ", failed " f ", ignored " i}'
+          exit $r
+      - name: Release
+        if: ${{ inputs.mode == 'release' }}
+        env: {CARGO_PROFILE_RELEASE_STRIP: debuginfo}
+        run: |
+          cd "$SRV"
+          cargo build --release --locked -p api -p worker -p push --bin api --bin chatflow-admin --bin worker --bin push-keys > "$OUT/build.log" 2>&1 || { grep -E '^error' "$OUT/build.log" | head -20; exit 1; }
+          short=${SHA:0:12}; stage="$RUNNER_TEMP/stage-$short"; install -d "$stage/bin" "$stage/deploy"
+          for b in api worker chatflow-admin push-keys; do install -m 0755 "target/release/$b" "$stage/bin/$b"; done
+          echo "$SHA" > "$stage/REVISION"; (cd "$stage" && sha256sum bin/* > SHA256SUMS)
+          cp -r deploy/box "$stage/deploy/"; cp tools/dev/papa-refresh.sh "$stage/deploy/box/" 2>/dev/null || true
+          ls -la "$stage/bin"; ldd --version | head -1
+          tar -C "$stage" -cf - . | zstd -q -19 -T0 -o "$OUT/release-$short.tar.zst"
+          ls -la "$OUT"
+      - name: Seal the output
+        if: always()
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: |
+          cd "$OUT" && for f in *; do [ -f "$f" ] && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SRC_KEY -in "$f" -out "$f.enc" && rm "$f"; done; ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: server-out, path: "${{ runner.temp }}/out/*.enc", retention-days: 3}
