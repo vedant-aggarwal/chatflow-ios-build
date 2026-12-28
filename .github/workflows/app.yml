@@ -56,6 +56,18 @@ jobs:
           dx build --release --keep-names --web --features "$f" --no-default-features > "$OUT/web.log" 2>&1 || { grep -E '^error|ERROR' "$OUT/web.log" | head -20; exit 1; }
           pub=target/dx/chatflow/release/web/public; test -f $pub/index.html
           node tools/web-post.mjs $pub src/bundle.css; tar -C $pub -czf "$OUT/site.tgz" .; ls -la "$OUT"
+      - uses: actions/cache@v4
+        if: ${{ inputs.mode == 'android' }}
+        with: {path: ~/.gradle/caches/modules-2, key: "gradle-libs-${{ github.run_id }}", restore-keys: gradle-libs-}
+      # Maven Central turns GitHub's shared machines away with 429; Google keeps a copy of it.
+      - name: Libraries from Google's copy of Maven Central
+        if: ${{ inputs.mode == 'android' }}
+        run: |
+          mkdir -p ~/.gradle/init.d; cat > ~/.gradle/init.d/mirror.gradle <<'G'
+          def swap = { repos -> repos.all { r -> if (r instanceof MavenArtifactRepository && r.url.toString().startsWith('https://repo.maven.apache.org/maven2')) { r.url = 'https://maven-central.storage-download.googleapis.com/maven2/' } } }
+          settingsEvaluated { s -> swap(s.pluginManagement.repositories); swap(s.dependencyResolutionManagement.repositories) }
+          allprojects { p -> swap(p.buildscript.repositories); swap(p.repositories) }
+          G
       - name: Android
         if: ${{ inputs.mode == 'android' }}
         env: {FEAT: "${{ inputs.features }}", VN: "${{ inputs.version }}", VC: "${{ inputs.code }}", CHATFLOW_ANALYTICS: "off"}
