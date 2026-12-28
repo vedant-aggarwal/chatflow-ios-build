@@ -1,14 +1,20 @@
 # The real iPhone app in the simulators, signed in to the made-up review shop on the live server: what an
 # App Store reviewer sees. Source encrypted as for the builds; screenshots leave only encrypted.
 name: iPhone smoke
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The Mac (macos-26, or macos-15 when none of those is free)
+        type: string
+        default: macos-26
 env:
   CHATFLOW_BACKEND: v2
   CHATFLOW_API: https://api.chatflowdigital.in
   CARGO_TERM_COLOR: never
 jobs:
   smoke:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +23,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/out"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in src.bin | tar -xzf - -C "$RUNNER_TEMP/app"
-          echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; cat build.txt; xcodebuild -version
+          echo "APP=$RUNNER_TEMP/app" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; cat build.txt
+          if [ "$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)" -lt 26 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"; fi; xcodebuild -version
       - name: Build the app for the simulator
         env: {IPHONEOS_DEPLOYMENT_TARGET: "17.5"}
         run: |
@@ -72,7 +79,7 @@ jobs:
             xcodebuild test -project ios/Chatflow.xcodeproj -scheme Smoke -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$n.xcresult" \
               ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$OUT/$n.log" 2>&1; r=$?
             echo "== $n: exit $r"; grep -aE "SMOKE missing|error: -\[|error: |Test Case.*(passed|failed)|BUILD FAILED|\*\* TEST" "$OUT/$n.log" | sed -E 's/@[a-z.]+/@…/g' | sort -u | head -25
-            mkdir -p "$OUT/$n"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$n.xcresult" --output-path "$OUT/$n" >/dev/null 2>&1
+            mkdir -p "$OUT/$n"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$n.xcresult" --output-path "$OUT/$n" >/dev/null 2>&1; find "$OUT/$n" -type f ! -name "*.png" ! -name "*.json" -delete
             [ $r = 0 ] || bad=1; xcrun simctl shutdown "$dev" 2>/dev/null
           done; ls "$OUT" "$OUT"/*/ | head -40; exit $bad
       - name: Seal the output
