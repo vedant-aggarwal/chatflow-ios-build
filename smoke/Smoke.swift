@@ -187,7 +187,7 @@ final class Smoke: XCTestCase {
             if press(button("Stock"), "Stock") { sleep(4); photosLoad("Stock"); shot("b3-stock") }
             if press(button("Maroon Banarasi"), "a product") { sleep(5); photosLoad("a product"); shot("b4-product") }
         }
-        if app.frame.width < 700 { let back = button("Back"); if back.waitForExistence(timeout: 3) { back.tap(); sleep(1) } }
+        let back = button("Back"); if back.waitForExistence(timeout: 3) { back.tap(); sleep(1) }
         if press(tab("Studio"), "Studio") { sleep(3); if press(button("AI agents"), "AI agents") { sleep(3); shot("b5-ai-agents") } }
         if press(tab("Settings"), "Settings") {
             sleep(3)
