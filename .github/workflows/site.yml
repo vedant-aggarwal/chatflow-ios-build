@@ -1,0 +1,55 @@
+# The website's full gate and release package (the steps of its own production.yml), from an
+# encrypted archive on the "sources" release. Output leaves only encrypted.
+name: Site
+on:
+  workflow_dispatch:
+    inputs:
+      sha: {description: commit, type: string, required: true}
+      tests: {description: run the test suites, type: boolean, default: true}
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env: {NEXT_TELEMETRY_DISABLED: "1", WAQRCC_STORE: json, CI: "true"}
+    steps:
+      - name: Source
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}", GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha }}"}
+        run: |
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/out"; cd "$RUNNER_TEMP"
+          gh release download sources -R "$GITHUB_REPOSITORY" -p "site-$SHA.bin" -O site.bin
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SRC_KEY -in site.bin | tar -xzf - -C site
+          echo "S=$RUNNER_TEMP/site" >> $GITHUB_ENV; echo "OUT=$RUNNER_TEMP/out" >> $GITHUB_ENV; echo "WAQRCC_DATA_DIR=$RUNNER_TEMP/site/.tmp-test/ci-data" >> $GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with: {node-version: "24.19.0"}
+      - name: ffmpeg
+        run: command -v ffmpeg >/dev/null || (sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null); ffmpeg -version | head -1
+      - name: Install and typecheck
+        run: |
+          cd "$S" && node scripts/verify-design-library.mjs > "$OUT/design.log" 2>&1 && npm ci --no-audit --no-fund --loglevel=error > "$OUT/npm.log" 2>&1 && npm run typecheck > "$OUT/types.log" 2>&1 && echo ok || { tail -5 "$OUT"/*.log | cut -c1-160; exit 1; }
+      - name: Tests
+        if: ${{ inputs.tests }}
+        run: |
+          cd "$S"; fail=0
+          step() { local n=$1; shift; local t=$SECONDS; if "$@" > "$OUT/$n.log" 2>&1; then echo "ok   $n $((SECONDS-t)) s"; else echo "FAIL $n $((SECONDS-t)) s"; fail=1; fi; }
+          for s in $(node -e "console.log(require('./package.json').scripts.test.split('&&').map(s=>s.trim().split(' ').pop()).join(' '))"); do step "t-${s//[:\/]/-}" npm run -s "$s"; done
+          for s in test:public test:onboarding test:email-verification test:plan-billing test:company-auth test:workspace-history test:owner test:outgoing-media; do step "t-${s//:/-}" npm run -s "$s"; done
+          for f in test-deploy test-backup test-offsite-backup test-import-waqrcc-workspace test-repair-workspace-quick-replies; do step "$f" python3 scripts/$f.py; done
+          step token-health node scripts/test-token-health.mjs
+          exit $fail
+      - name: Build and package
+        run: |
+          cd "$S" && npm run build > "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log" | cut -c1-200; exit 1; }
+          npm run -s test:document-next > "$OUT/document-next.log" 2>&1 && npm run -s test:public-build > "$OUT/public-build.log" 2>&1 || { tail -5 "$OUT/document-next.log" "$OUT/public-build.log" | cut -c1-200; exit 1; }
+          mkdir -p .next/standalone/public .next/standalone/.next/static .next/standalone/scripts
+          cp -r public/. .next/standalone/public/; cp -r .next/static/. .next/standalone/.next/static/
+          for f in public/sw.js public/outbox-sync.js public/icons/icon-192.png public/icons/icon-512.png; do test -f ".next/standalone/$f"; done
+          cp scripts/mint-login-link.mjs scripts/login-code-template.mjs scripts/demo-business.mjs .next/standalone/scripts/
+          printf '%s\n' "${{ inputs.sha }}" > .next/standalone/RELEASE_SHA
+          tar -czf "$OUT/chatflow-${{ inputs.sha }}.tgz" -C .next/standalone .; ls -la "$OUT"/*.tgz
+      - name: Seal the output
+        if: always()
+        env: {SRC_KEY: "${{ secrets.SRC_KEY }}"}
+        run: cd "$OUT" && for f in *; do [ -f "$f" ] && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SRC_KEY -in "$f" -out "$f.enc" && rm "$f"; done; ls | wc -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: site-out, path: "${{ runner.temp }}/out/*.enc", retention-days: 5}
